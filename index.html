@@ -94,14 +94,14 @@ html[data-theme=paper],html[data-theme=paper] body{background:#f3ead8;color:#1a2
 <div class="cab-gate" id="gateForm"><input type="password" class="cab-in" id="pin" inputmode="numeric" autocomplete="off" placeholder="Пароль" aria-label="Пароль"/><button type="button" class="cab-btn" id="btnUnlock">Открыть</button><span class="cab-err" id="pinErr"></span></div>
 <div class="cab-box" id="cabTools" style="margin-top:1rem">
 <p class="text-[0.7rem] uppercase tracking-[0.18em] text-gold">Кабинет</p>
-<details class="cab-tok" id="tokBox"><summary>Токен GitHub</summary><input type="password" class="cab-in" id="ghToken" placeholder="github_pat_…" autocomplete="off" aria-label="Токен GitHub"/><div class="cab-row"><button type="button" class="cab-btn ghost" id="btnSaveTok">Сохранить токен</button><button type="button" class="cab-btn ghost" id="btnPub">Отправить ещё раз</button></div></details>
+<p class="mt-3 text-xs text-fg-subtle" id="bookNote">Проверяю общую книгу…</p>
 <div class="cab-row"><button type="button" class="cab-btn ghost" id="btnLock">Выйти из кабинета</button></div>
 </div>
 </div></footer>
 </div>
 <script>
 "use strict";
-const SITE_VER="20260930c";
+const SITE_VER="20261215a";
 (function(){try{fetch("index.html?c="+Date.now(),{cache:"no-store"}).then(r=>r.text()).then(t=>{const m=t.match(/SITE_VER="([^"]+)"/);if(m&&m[1]!==SITE_VER&&!/[?&]v=/.test(location.search))location.replace(location.pathname+"?v="+m[1])}).catch(()=>{})}catch(e){}})();
 /* ===== Договор и расчёты (порт логики полного сайта) ===== */
 const M0={principal:1400000,monthlyPayment:25000,paymentDay:25,firstPaymentOn:"2026-09-25",disbursedOn:"2026-08-26",signedOn:"2026-08-26",initialLoanRate:15,
@@ -237,7 +237,9 @@ const esc=s=>String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;"
 
 /* ===== Состояние ===== */
 const $=id=>document.getElementById(id);
-const PIN_H=1680592640,GH={owner:"shleenkov88",repo:"semeinyi-zaem",path:"payments.json",branch:"main"};
+const PIN_H=1680592640;
+const LEDGER_DEFAULT="https://ivory-reef-orchid-ever.grok.me";
+let sessionPin="",ledgerApi="",ledgerLive=false;
 let payments=[],cbr={...CBR_DEFAULT},sliderCbr=CBR_DEFAULT.rate,sliderTouched=false;
 let kind="scheduled",unlocked=false,busy=false,lastPublish=0,loaded=false,model=null,TODAY=todayISO();
 
@@ -499,18 +501,40 @@ async function copyTo(btn,text,doneLabel){
 /* ===== Данные: payments.json, cbr.json ===== */
 function saveAll(){try{localStorage.setItem("zaem-pay",JSON.stringify(payments))}catch(e){}}
 const okPays=a=>Array.isArray(a)&&a.every(p=>p&&typeof p.date==="string"&&typeof p.amount==="number");
+async function loadLedgerApi(){
+  if(ledgerApi)return ledgerApi;
+  let fromFile="";
+  try{
+    const r=await fetch("ledger-api.txt?t="+Date.now(),{cache:"no-store"});
+    if(r.ok){
+      fromFile=(await r.text()).split(/\r?\n/).map(s=>s.trim()).find(s=>s.startsWith("https://"))||"";
+    }
+  }catch(e){}
+  ledgerApi=(fromFile||LEDGER_DEFAULT).replace(/\/$/,"");
+  return ledgerApi;
+}
+function takeBook(data){
+  if(!data||!okPays(data.payments))return false;
+  payments=data.payments;saveAll();
+  if(data.cbr&&typeof data.cbr.rate==="number"){
+    cbr={...CBR_DEFAULT,...cbr,...data.cbr,rate:data.cbr.rate,live:!!data.cbr.live};
+    if(!sliderTouched)sliderCbr=cbr.rate;
+  }
+  ledgerLive=true;
+  return true;
+}
 async function pullRemote(){
   if(busy)return;
+  const api=await loadLedgerApi();
+  if(api){
+    try{
+      const r=await fetch(api+"/api/ledger?t="+Date.now(),{cache:"no-store"});
+      if(r.ok&&takeBook(await r.json())&&!busy)return true;
+    }catch(e){}
+    ledgerLive=false;
+  }
   try{
-    const token=(localStorage.getItem("zaem-gh")||"").trim();
-    let r=null;
-    if(token){
-      try{
-        r=await fetch("https://api.github.com/repos/"+GH.owner+"/"+GH.repo+"/contents/"+GH.path+"?ref="+GH.branch+"&t="+Date.now(),{cache:"no-store",headers:{Authorization:"Bearer "+token,Accept:"application/vnd.github.raw+json"}});
-        if(!r.ok)r=null;
-      }catch(e){r=null}
-    }
-    if(!r)r=await fetch("payments.json?t="+Date.now(),{cache:"no-store"});
+    const r=await fetch("payments.json?t="+Date.now(),{cache:"no-store"});
     if(!r.ok)return false;
     const remote=await r.json();
     if(okPays(remote)&&!busy){payments=remote;saveAll();return true}
@@ -532,6 +556,8 @@ async function refresh(){
   const [ok]=await Promise.all([pullRemote(),pullCbr()]);
   if(ok===false&&!busy&&!loaded){try{const c=JSON.parse(localStorage.getItem("zaem-pay")||"null");if(okPays(c))payments=c}catch(e){}}
   loaded=true;render();
+  const note=$("bookNote");
+  if(note)note.textContent=ledgerLive?"Новый платёж сразу виден всем. Токен GitHub не нужен.":"Смотреть можно. Запись включится, когда кабинет будет опубликован — страница уже к нему подключена.";
 }
 
 /* ===== Кабинет ===== */
@@ -539,22 +565,24 @@ const b64=str=>{const u=new TextEncoder().encode(str);let s="";u.forEach(n=>s+=S
 function hashPin(s){let h=0;for(let i=0;i<s.length;i++)h=((h<<5)-h)+s.charCodeAt(i)|0;return h}
 function msg(t){if(t)flash(t)}
 function flash(t){const f=$("flash");f.textContent=t;f.hidden=false;clearTimeout(flash.t);flash.t=setTimeout(()=>{f.hidden=true},5000)}
-async function publishPays(){
-  const token=(localStorage.getItem("zaem-gh")||"").trim();
-  if(!token){msg("Платёж записан только здесь. Чтобы увидела мама — сохраните токен GitHub.");$("tokBox").open=true;return false}
-  busy=true;msg("Отправляю…");
+async function publishOp(body){
+  const api=await loadLedgerApi();
+  if(!api){msg("Общая книга не подключена. Платёж не сохранён.");return null}
+  if(!sessionPin){msg("Введите пароль кабинета ещё раз");return null}
+  busy=true;msg("Записываю в общую книгу…");
   try{
-    const headers={Authorization:"Bearer "+token,Accept:"application/vnd.github+json"};
-    const url="https://api.github.com/repos/"+GH.owner+"/"+GH.repo+"/contents/"+GH.path;
-    const get=await fetch(url+"?ref="+GH.branch+"&t="+Date.now(),{headers,cache:"no-store"});
-    if(!get.ok){msg("Токен не принят ("+get.status+")");$("tokBox").open=true;return false}
-    const meta=await get.json();
-    const put=await fetch(url,{method:"PUT",headers:{...headers,"Content-Type":"application/json"},body:JSON.stringify({message:"Платёж семейного займа",content:b64(JSON.stringify(payments,null,2)+"\n"),sha:meta.sha,branch:GH.branch})});
-    msg(put.ok?"Готово. Мама увидит изменения примерно через минуту.":"Не записалось: "+put.status);
-    if(put.ok)lastPublish=Date.now();
-    return put.ok;
-  }catch(e){msg("Нет связи, попробуйте ещё раз");return false}
-  finally{busy=false}
+    const r=await fetch(api+"/api/ledger",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({...body,pin:sessionPin})});
+    const data=await r.json().catch(()=>null);
+    if(!r.ok||!takeBook(data)){
+      const raw=(data&&data.error)||"";
+      msg(raw==="Only HTML requests are supported here"||!data?"Кабинет ещё без общей книги. Опубликуйте его в этом чате и повторите платёж.":(raw||"Не записалось"));
+      ledgerLive=false;
+      return null;
+    }
+    lastPublish=Date.now();
+    return data;
+  }catch(e){msg("Нет связи с общей книгой. Платёж не сохранён.");ledgerLive=false;return null}
+  finally{busy=false;render()}
 }
 function setKind(k){
   kind=k;
@@ -583,10 +611,7 @@ function setUnlocked(on){
   $("gateForm").classList.remove("on");
   $("cabTools").classList.toggle("on",on);
   if(!on)$("adminBox").classList.remove("on");
-  if(on){
-    $("ghToken").value=localStorage.getItem("zaem-gh")||"";
-    $("tokBox").open=!localStorage.getItem("zaem-gh");
-  }
+  if(!on)sessionPin="";
   if(model)renderLedger(model);
 }
 let pendingAction=null;
@@ -598,11 +623,17 @@ function needUnlock(fn){
   setTimeout(()=>$("pin").focus({preventScroll:true}),300);
 }
 function tryUnlock(){
-  if(hashPin($("pin").value)===PIN_H){
+  const pin=$("pin").value;
+  if(hashPin(pin)===PIN_H){
+    sessionPin=pin;
     try{localStorage.setItem("zaem-ok","1")}catch(e){}
     setUnlocked(true);$("pin").value="";$("pinErr").textContent="";
     const fn=pendingAction;pendingAction=null;if(fn)fn();
   }else $("pinErr").textContent="Не тот пароль";
+}
+function ensurePin(fn){
+  if(sessionPin){fn();return}
+  unlocked=false;needUnlock(fn);
 }
 function openForm(k){prefill(k);$("adminBox").classList.add("on");$("adminBox").scrollIntoView({block:"center",behavior:"smooth"});setTimeout(()=>$("payAmt").focus({preventScroll:true}),350)}
 
@@ -637,27 +668,26 @@ function init(){
   $("qAll").onclick=()=>{$("payAmt").value=String(Math.round(payoffFor($("payDate").value)));updateHint()};
   $("payDate").oninput=()=>{if(kind==="early")$("qAll").textContent="закрыть всё · "+X(payoffFor($("payDate").value||todayISO()));updateHint()};
   $("payAmt").oninput=updateHint;
-  $("btnAdd").onclick=()=>{
+  $("btnAdd").onclick=()=>ensurePin(async()=>{
     const date=$("payDate").value,amount=Math.round(Number(String($("payAmt").value).replace(/\s/g,"").replace(",",".")));
     if(!date||!(amount>0)){msg("Нужны дата и сумма");return}
     if(cmp(date,M0.disbursedOn)<0){msg("Дата раньше выдачи займа");return}
     if(model.snap.remaining<=0){msg("Долг уже закрыт");return}
     if(busy){msg("Подождите, идёт отправка");return}
-    if(payments.some(p=>p.date===date&&p.amount===amount&&p.kind===kind&&Date.now()-(Number.parseInt(p.id.split("-").pop(),36)||0)<15000)){msg("Такой платёж уже записан");return}
-    $("btnAdd").disabled=true;setTimeout(()=>{$("btnAdd").disabled=false},2500);
-    payments.push({id:"p-"+date+"-"+amount+"-"+Date.now().toString(36),date,amount,kind});
-    saveAll();render();
-    const posted=model.snap.posted.find(p=>p.date===date&&Math.abs(p.amount-amount)<.01)||{};
-    flash("Записано "+X(amount)+": в тело "+X(posted.principal??0)+", проценты "+X(posted.interest??0));
+    if(payments.some(p=>p.date===date&&p.amount===amount&&p.kind===kind)){msg("Такой платёж уже есть в книге");return}
+    $("btnAdd").disabled=true;
+    const id="p-"+date+"-"+amount+"-"+Date.now().toString(36);
+    const data=await publishOp({op:"add",id,date,amount,kind});
+    $("btnAdd").disabled=false;
+    if(!data)return;
+    const posted=(model.snap.posted||[]).find(p=>p.date===date&&Math.abs(p.amount-amount)<.01)||{};
+    flash("Записано "+X(amount)+": в тело "+X(posted.principal??0)+", проценты "+X(posted.interest??0)+". Видно всем сразу.");
     $("adminBox").classList.remove("on");
-    publishPays();
-  };
-  $("btnSaveTok").onclick=()=>{const t=$("ghToken").value.trim();if(t)localStorage.setItem("zaem-gh",t);else localStorage.removeItem("zaem-gh");msg(t?"Токен сохранён в этом браузере":"Токен удалён")};
-  $("btnPub").onclick=publishPays;
+  });
   $("ledger").onclick=e=>{
     const b=e.target.closest&&e.target.closest("[data-del]");if(!b)return;
     const id=b.getAttribute("data-del");
-    needUnlock(()=>{payments=payments.filter(p=>p.id!==id);saveAll();render();publishPays()});
+    ensurePin(async()=>{const data=await publishOp({op:"delete",id});if(!data)msg("Удалить не получилось")});
   };
   // старт: сначала кэш (если есть), потом свежие данные
   render();

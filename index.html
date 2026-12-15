@@ -77,6 +77,7 @@ html[data-theme=paper],html[data-theme=paper] body{background:#f3ead8;color:#1a2
 </div>
 <div id="firstNote"></div>
 <ol class="relative list-none border-l border-line pl-6 sm:pl-8" id="ledger"></ol>
+<div id="outbox" hidden></div>
 <aside class="mt-10 rounded-lg bg-bg-elevated p-5 sm:p-6"><p class="text-[0.7rem] uppercase tracking-[0.18em] text-fg-subtle">Как перевести</p><p class="mt-2 font-display text-xl text-fg">Шлеенкова Светлана Владимировна</p><p class="mt-1 text-fg-muted">Т-Банк по номеру телефона <a href="tel:+79262284056" class="text-gold-bright underline-offset-2 underline">+7 926 228-40-56</a></p><p class="mt-3 text-sm text-fg-subtle">Назначение: «Возврат займа и процентов по договору займа от 26.08.2026»</p>
 <button type="button" id="btnShare" class="inline-flex min-h-11 items-center justify-center gap-2 rounded-full px-4 py-2.5 text-sm font-medium tracking-wide transition-[transform,background-color,color,box-shadow,opacity] duration-150 ease-out enabled:active:scale-[0.96] disabled:cursor-not-allowed disabled:opacity-50 bg-gold text-ink shadow-[0_0_0_1px_color-mix(in_oklab,var(--color-gold)_70%,transparent)] mt-5 w-full"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-share2 lucide-share-2 size-4" aria-hidden="true"><circle cx="18" cy="5" r="3"></circle><circle cx="6" cy="12" r="3"></circle><circle cx="18" cy="19" r="3"></circle><line x1="8.59" x2="15.42" y1="13.51" y2="17.49"></line><line x1="15.41" x2="8.59" y1="6.51" y2="10.49"></line></svg>Отправить маме</button>
 <p class="mt-3 text-sm text-gold-bright" id="shareMsg" hidden></p>
@@ -94,14 +95,14 @@ html[data-theme=paper],html[data-theme=paper] body{background:#f3ead8;color:#1a2
 <div class="cab-gate" id="gateForm"><input type="password" class="cab-in" id="pin" inputmode="numeric" autocomplete="off" placeholder="Пароль" aria-label="Пароль"/><button type="button" class="cab-btn" id="btnUnlock">Открыть</button><span class="cab-err" id="pinErr"></span></div>
 <div class="cab-box" id="cabTools" style="margin-top:1rem">
 <p class="text-[0.7rem] uppercase tracking-[0.18em] text-gold">Кабинет</p>
-<p class="mt-3 text-xs text-fg-subtle" id="bookNote">Проверяю общую книгу…</p>
+<details class="cab-tok" id="tokBox"><summary>Токен GitHub</summary><p class="mt-2 text-xs text-fg-subtle">Нужен один раз на этом телефоне, чтобы записать платёж в общий файл. Смотреть страницу можно без него.</p><input type="password" class="cab-in" id="ghToken" placeholder="github_pat_…" autocomplete="off" aria-label="Токен GitHub"/><div class="cab-row"><button type="button" class="cab-btn ghost" id="btnSaveTok">Сохранить токен</button><button type="button" class="cab-btn ghost" id="btnPub">Отправить ещё раз</button></div></details>
 <div class="cab-row"><button type="button" class="cab-btn ghost" id="btnLock">Выйти из кабинета</button></div>
 </div>
 </div></footer>
 </div>
 <script>
 "use strict";
-const SITE_VER="20261215b";
+const SITE_VER="20261215d";
 (function(){try{fetch("index.html?c="+Date.now(),{cache:"no-store"}).then(r=>r.text()).then(t=>{const m=t.match(/SITE_VER="([^"]+)"/);if(m&&m[1]!==SITE_VER&&!/[?&]v=/.test(location.search))location.replace(location.pathname+"?v="+m[1])}).catch(()=>{})}catch(e){}})();
 /* ===== Договор и расчёты (порт логики полного сайта) ===== */
 const M0={principal:1400000,monthlyPayment:25000,paymentDay:25,firstPaymentOn:"2026-09-25",disbursedOn:"2026-08-26",signedOn:"2026-08-26",initialLoanRate:15,
@@ -237,9 +238,7 @@ const esc=s=>String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;"
 
 /* ===== Состояние ===== */
 const $=id=>document.getElementById(id);
-const PIN_H=1680592640;
-const LEDGER_DEFAULT="https://ivory-reef-orchid-ever.grok.me";
-let sessionPin="",ledgerApi="",ledgerLive=false;
+const PIN_H=1680592640,GH={owner:"shleenkov88",repo:"semeinyi-zaem",path:"payments.json",branch:"main"};
 let payments=[],cbr={...CBR_DEFAULT},sliderCbr=CBR_DEFAULT.rate,sliderTouched=false;
 let kind="scheduled",unlocked=false,busy=false,lastPublish=0,loaded=false,model=null,TODAY=todayISO();
 
@@ -441,7 +440,7 @@ function renderChartTexts(m){
 }
 function render(){
   model=computeModel();
-  renderHero(model);renderDonut(model);renderLedger(model);renderChartTexts(model);renderChart();updateHint();
+  renderHero(model);renderDonut(model);renderLedger(model);renderChartTexts(model);renderChart();updateHint();renderOutbox();
 }
 
 /* ===== Шеринг, копирование, календарь ===== */
@@ -498,46 +497,50 @@ async function copyTo(btn,text,doneLabel){
   const sp=btn.querySelector("span"),old=sp.textContent;sp.textContent=doneLabel;setTimeout(()=>{sp.textContent=old},1600);
 }
 
-/* ===== Данные: payments.json, cbr.json ===== */
+/* ===== Данные: только payments.json на этом же сайте ===== */
 function saveAll(){try{localStorage.setItem("zaem-pay",JSON.stringify(payments))}catch(e){}}
 const okPays=a=>Array.isArray(a)&&a.every(p=>p&&typeof p.date==="string"&&typeof p.amount==="number");
-async function loadLedgerApi(){
-  if(ledgerApi)return ledgerApi;
-  let fromFile="";
-  try{
-    const r=await fetch("ledger-api.txt?t="+Date.now(),{cache:"no-store"});
-    if(r.ok){
-      fromFile=(await r.text()).split(/\r?\n/).map(s=>s.trim()).find(s=>s.startsWith("https://"))||"";
-    }
-  }catch(e){}
-  ledgerApi=(fromFile||LEDGER_DEFAULT).replace(/\/$/,"");
-  return ledgerApi;
+let outbox=[];
+function loadOutbox(){try{const a=JSON.parse(localStorage.getItem("zaem-out")||"[]");outbox=Array.isArray(a)?a.filter(op=>op&&(op.op==="add"&&op.payment&&okPays([op.payment])||op.op==="del"&&typeof op.id==="string")):[]}catch(e){outbox=[]}}
+function saveOutbox(){try{localStorage.setItem("zaem-out",JSON.stringify(outbox))}catch(e){}}
+function rememberWrite(list){lastPublish=Date.now();try{localStorage.setItem("zaem-recent",JSON.stringify({at:lastPublish,payments:list}))}catch(e){}}
+function recentWrites(){try{const o=JSON.parse(localStorage.getItem("zaem-recent")||"null");if(o&&Date.now()-o.at<600000&&okPays(o.payments))return o.payments}catch(e){}return null}
+function reconcile(){
+  const ids=new Set(payments.map(p=>p.id));
+  outbox=outbox.filter(op=>op.op==="add"? !ids.has(op.payment.id):ids.has(op.id));
+  saveOutbox();
 }
-function takeBook(data){
-  if(!data||!okPays(data.payments))return false;
-  payments=data.payments;saveAll();
-  if(data.cbr&&typeof data.cbr.rate==="number"){
-    cbr={...CBR_DEFAULT,...cbr,...data.cbr,rate:data.cbr.rate,live:!!data.cbr.live};
-    if(!sliderTouched)sliderCbr=cbr.rate;
+function applyOps(base,ops){
+  let list=base.slice();
+  for(const op of ops){
+    if(op.op==="add"){if(!list.some(p=>p.id===op.payment.id))list.push(op.payment)}
+    else if(op.op==="del")list=list.filter(p=>p.id!==op.id);
   }
-  ledgerLive=true;
-  return true;
+  list.sort((a,b)=>a.date<b.date?-1:a.date>b.date?1:a.id<b.id?-1:1);
+  return list;
 }
+function renderOutbox(){
+  const el=$("outbox");if(!el)return;
+  if(!outbox.length){el.hidden=true;el.innerHTML="";return}
+  const bits=outbox.map(op=>op.op==="add"?dateFull(op.payment.date)+" · "+X(op.payment.amount):"удаление");
+  el.hidden=false;
+  el.innerHTML='<p class="mt-6 rounded-md bg-bg-elevated px-5 py-4 text-sm leading-relaxed text-fg-muted">Ещё не в общем файле, мама это пока не видит: '+esc(bits.join("; "))+".</p>";
+}
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 async function pullRemote(){
   if(busy)return;
-  const api=await loadLedgerApi();
-  if(api){
-    try{
-      const r=await fetch(api+"/api/ledger?t="+Date.now(),{cache:"no-store"});
-      if(r.ok&&takeBook(await r.json())&&!busy)return true;
-    }catch(e){}
-    ledgerLive=false;
-  }
   try{
     const r=await fetch("payments.json?t="+Date.now(),{cache:"no-store"});
     if(!r.ok)return false;
     const remote=await r.json();
-    if(okPays(remote)&&!busy){payments=remote;saveAll();return true}
+    if(!okPays(remote)||busy)return false;
+    const recent=recentWrites();
+    if(recent){
+      const ids=new Set(remote.map(p=>p.id));
+      if(recent.some(p=>!ids.has(p.id))){payments=recent;saveAll();reconcile();return true}
+      try{localStorage.removeItem("zaem-recent")}catch(e){}
+    }
+    payments=remote;saveAll();reconcile();return true;
   }catch(e){}
   return false;
 }
@@ -556,8 +559,6 @@ async function refresh(){
   const [ok]=await Promise.all([pullRemote(),pullCbr()]);
   if(ok===false&&!busy&&!loaded){try{const c=JSON.parse(localStorage.getItem("zaem-pay")||"null");if(okPays(c))payments=c}catch(e){}}
   loaded=true;render();
-  const note=$("bookNote");
-  if(note)note.textContent=ledgerLive?"Новый платёж сразу виден всем. Токен GitHub не нужен.":"Смотреть можно. Запись включится, когда кабинет будет опубликован — страница уже к нему подключена.";
 }
 
 /* ===== Кабинет ===== */
@@ -565,23 +566,37 @@ const b64=str=>{const u=new TextEncoder().encode(str);let s="";u.forEach(n=>s+=S
 function hashPin(s){let h=0;for(let i=0;i<s.length;i++)h=((h<<5)-h)+s.charCodeAt(i)|0;return h}
 function msg(t){if(t)flash(t)}
 function flash(t){const f=$("flash");f.textContent=t;f.hidden=false;clearTimeout(flash.t);flash.t=setTimeout(()=>{f.hidden=true},5000)}
-async function publishOp(body){
-  const api=await loadLedgerApi();
-  if(!api){msg("Общая книга не подключена. Платёж не сохранён.");return null}
-  if(!sessionPin){msg("Введите пароль кабинета ещё раз");return null}
-  busy=true;msg("Записываю в общую книгу…");
+function unb64(s){
+  const bin=atob(String(s).replace(/\n/g,""));
+  const u=new Uint8Array(bin.length);
+  for(let i=0;i<bin.length;i++)u[i]=bin.charCodeAt(i);
+  return new TextDecoder().decode(u);
+}
+async function publishPays(){
+  if(!outbox.length)return true;
+  const token=(localStorage.getItem("zaem-gh")||"").trim();
+  if(!token){msg("В общий файл не ушло: в кабинете нет токена GitHub. Платёж остался на этом телефоне.");$("tokBox").open=true;return false}
+  busy=true;msg("Записываю в общий файл…");
+  const headers={Authorization:"Bearer "+token,Accept:"application/vnd.github+json"};
+  const url="https://api.github.com/repos/"+GH.owner+"/"+GH.repo+"/contents/"+GH.path;
   try{
-    const r=await fetch(api+"/api/ledger",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({...body,pin:sessionPin})});
-    const data=await r.json().catch(()=>null);
-    if(!r.ok||!takeBook(data)){
-      const raw=(data&&data.error)||"";
-      msg(raw==="Only HTML requests are supported here"||!data?"Кабинет ещё без общей книги. Опубликуйте его в этом чате и повторите платёж.":(raw||"Не записалось"));
-      ledgerLive=false;
-      return null;
+    for(let attempt=0;attempt<3;attempt++){
+      const get=await fetch(url+"?ref="+GH.branch+"&t="+Date.now(),{headers,cache:"no-store"});
+      if(get.status===401||get.status===403){msg("Токен не принят. В общий файл не записано.");$("tokBox").open=true;return false}
+      if(!get.ok){if(attempt<2){await sleep(700*(attempt+1));continue}msg("GitHub не отдал файл ("+get.status+"). Не записано.");return false}
+      const meta=await get.json();
+      let base=[];
+      try{const parsed=JSON.parse(unb64(meta.content));if(okPays(parsed))base=parsed}catch(e){base=[]}
+      const next=applyOps(base,outbox);
+      const put=await fetch(url,{method:"PUT",headers:{...headers,"Content-Type":"application/json"},body:JSON.stringify({message:"Платёж семейного займа",content:b64(JSON.stringify(next,null,2)+"\n"),sha:meta.sha,branch:GH.branch})});
+      if(put.status===409&&attempt<2){await sleep(700);continue}
+      if(!put.ok){msg("Не записалось: "+put.status+". Платёж остался на этом телефоне.");return false}
+      payments=next;saveAll();outbox=[];saveOutbox();rememberWrite(next);
+      msg("Записано в общий файл. Мама увидит после обновления, обычно в течение минуты.");
+      return true;
     }
-    lastPublish=Date.now();
-    return data;
-  }catch(e){msg("Кабинет ещё не принимает платежи. Опубликуйте его и повторите. Платёж не сохранён.");ledgerLive=false;return null}
+    return false;
+  }catch(e){msg("Нет связи с GitHub. Платёж остался на этом телефоне, в общий файл не ушёл.");return false}
   finally{busy=false;render()}
 }
 function setKind(k){
@@ -611,7 +626,10 @@ function setUnlocked(on){
   $("gateForm").classList.remove("on");
   $("cabTools").classList.toggle("on",on);
   if(!on)$("adminBox").classList.remove("on");
-  if(!on)sessionPin="";
+  if(on){
+    $("ghToken").value=localStorage.getItem("zaem-gh")||"";
+    $("tokBox").open=!localStorage.getItem("zaem-gh");
+  }
   if(model)renderLedger(model);
 }
 let pendingAction=null;
@@ -623,17 +641,11 @@ function needUnlock(fn){
   setTimeout(()=>$("pin").focus({preventScroll:true}),300);
 }
 function tryUnlock(){
-  const pin=$("pin").value;
-  if(hashPin(pin)===PIN_H){
-    sessionPin=pin;
+  if(hashPin($("pin").value)===PIN_H){
     try{localStorage.setItem("zaem-ok","1")}catch(e){}
     setUnlocked(true);$("pin").value="";$("pinErr").textContent="";
     const fn=pendingAction;pendingAction=null;if(fn)fn();
   }else $("pinErr").textContent="Не тот пароль";
-}
-function ensurePin(fn){
-  if(sessionPin){fn();return}
-  unlocked=false;needUnlock(fn);
 }
 function openForm(k){prefill(k);$("adminBox").classList.add("on");$("adminBox").scrollIntoView({block:"center",behavior:"smooth"});setTimeout(()=>$("payAmt").focus({preventScroll:true}),350)}
 
@@ -668,27 +680,27 @@ function init(){
   $("qAll").onclick=()=>{$("payAmt").value=String(Math.round(payoffFor($("payDate").value)));updateHint()};
   $("payDate").oninput=()=>{if(kind==="early")$("qAll").textContent="закрыть всё · "+X(payoffFor($("payDate").value||todayISO()));updateHint()};
   $("payAmt").oninput=updateHint;
-  $("btnAdd").onclick=()=>ensurePin(async()=>{
+  $("btnAdd").onclick=()=>{
     const date=$("payDate").value,amount=Math.round(Number(String($("payAmt").value).replace(/\s/g,"").replace(",",".")));
     if(!date||!(amount>0)){msg("Нужны дата и сумма");return}
     if(cmp(date,M0.disbursedOn)<0){msg("Дата раньше выдачи займа");return}
     if(model.snap.remaining<=0){msg("Долг уже закрыт");return}
     if(busy){msg("Подождите, идёт отправка");return}
-    if(payments.some(p=>p.date===date&&p.amount===amount&&p.kind===kind)){msg("Такой платёж уже есть в книге");return}
-    $("btnAdd").disabled=true;
-    const id="p-"+date+"-"+amount+"-"+Date.now().toString(36);
-    const data=await publishOp({op:"add",id,date,amount,kind});
-    $("btnAdd").disabled=false;
-    if(!data)return;
-    const posted=(model.snap.posted||[]).find(p=>p.date===date&&Math.abs(p.amount-amount)<.01)||{};
-    flash("Записано "+X(amount)+": в тело "+X(posted.principal??0)+", проценты "+X(posted.interest??0)+". Видно всем сразу.");
+    const queued=outbox.filter(op=>op.op==="add").map(op=>op.payment);
+    if([...payments,...queued].some(p=>p.date===date&&p.amount===amount&&p.kind===kind)){msg("Такой платёж уже есть");return}
+    const payment={id:"p-"+date+"-"+amount+"-"+Date.now().toString(36),date,amount,kind};
+    outbox.push({op:"add",payment});saveOutbox();render();
     $("adminBox").classList.remove("on");
-  });
+    publishPays();
+  };
+  $("btnSaveTok").onclick=()=>{const t=$("ghToken").value.trim();if(t)localStorage.setItem("zaem-gh",t);else localStorage.removeItem("zaem-gh");msg(t?"Токен сохранён в этом браузере":"Токен удалён");if(t)publishPays()};
+  $("btnPub").onclick=publishPays;
   $("ledger").onclick=e=>{
     const b=e.target.closest&&e.target.closest("[data-del]");if(!b)return;
     const id=b.getAttribute("data-del");
-    ensurePin(async()=>{const data=await publishOp({op:"delete",id});if(data)flash("Платёж убран из общей книги")});
+    needUnlock(()=>{if(!outbox.some(op=>op.op==="del"&&op.id===id))outbox.push({op:"del",id});saveOutbox();render();publishPays()});
   };
+  loadOutbox();
   // старт: сначала кэш (если есть), потом свежие данные
   render();
   if(localStorage.getItem("zaem-ok")==="1")setUnlocked(true);

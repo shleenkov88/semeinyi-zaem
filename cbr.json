@@ -1,10 +1,10 @@
 {
   "rate": 14,
   "effectiveFrom": "2026-07-27",
-  "asOf": "2026-12-29",
+  "asOf": "2026-12-30",
   "nextMeeting": "2027-02-12",
   "source": "Банк России",
   "sourceUrl": "https://www.cbr.ru/hd_base/keyrate/",
-  "fetchedAt": "2026-12-29T13:19:24.692Z",
+  "fetchedAt": "2026-12-30T12:34:26.855Z",
   "live": true
 }
